@@ -360,10 +360,12 @@ function getStreamUrl(server,type,tmdbId,startAt=0,season=1,episode=1){
       : `https://vidlink.pro/movie/${id}?${common}`;
     return resumeSec > 0 ? `${base}&start=${resumeSec}&startAt=${resumeSec}&t=${resumeSec}` : base;
   }
+  const remote = (typeof isTvMode==='function'&&isTvMode()) ? '&remote=true' : '';
   const base = isTV
-    ? `https://vidfast.vc/tv/${id}/${s}/${e}?autoPlay=true&nextButton=true&autoNext=true`
-    : `https://vidfast.vc/movie/${id}?autoPlay=true`;
-  return resumeSec > 0 ? `${base}&startAt=${resumeSec}&t=${resumeSec}` : base;
+    ? `https://vidfast.vc/tv/${id}/${s}/${e}?autoPlay=true&nextButton=true&autoNext=true${remote}`
+    : `https://vidfast.vc/movie/${id}?autoPlay=true${remote}`;
+  // Always pass startAt: VidFast then skips its own Resume / Start over prompt and starts at MovieBox's saved spot (0 = beginning)
+  return `${base}&startAt=${resumeSec}${resumeSec > 0 ? `&t=${resumeSec}` : ''}`;
 }
 function getUniqueMovies(items){const seen=new Set();return(items||[]).filter(m=>{if(!m)return false;const key=(m.tmdbId?`${m.mediaType||'movie'}-${m.tmdbId}`:m.id)||(m.title&&m.year?`${m.title.toLowerCase()}-${m.year}`:m.title);if(seen.has(key))return false;seen.add(key);return true})}
 function shuffleArray(items){const arr=[...(items||[])];for(let i=arr.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[arr[i],arr[j]]=[arr[j],arr[i]]}return arr}
@@ -1861,7 +1863,6 @@ function playMovie(movie,{preserveEpisode=false,resetTime=false,season,episode,r
   if(embedded){
     applyAdBlockerSandbox();
     frame.setAttribute('tabindex',isTvMode()?'-1':'0');
-    tvAutoHandoffPending=isTvMode();
     if($('#player-remote-handoff'))$('#player-remote-handoff').hidden=!isTvMode();
     frame.referrerPolicy=currentStreamServer==='vidlink'?'origin':'no-referrer';
     frame.onload=()=>{
@@ -1869,11 +1870,6 @@ function playMovie(movie,{preserveEpisode=false,resetTime=false,season,episode,r
       if(isPlayerActive()&&!frame.hidden){
         unmuteIframePlayer(frame);
         if(!isTvMode()){try{frame.focus({preventScroll:true})}catch{}}
-        else if(tvAutoHandoffPending){
-          // The streaming player often opens a Resume / Start over pop-up right after loading
-          tvAutoHandoffPending=false;
-          handOffRemoteToPlayer(10000);
-        }
       }
     };
     const type=isTV?'tv':'movie';
