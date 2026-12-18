@@ -7,6 +7,9 @@ const IS_VIDAA_TV = (()=>{
     return isTv;
   }catch{return false}
 })();
+// TV remote: a focused cross-origin iframe swallows every remote key, so on TVs focus must stay in the page.
+let tvSoftFullscreen=false;
+function isTvMode(){return IS_VIDAA_TV||Boolean(document.body?.classList?.contains('vidaa-tv'))}
 const DEMO_1080P = 'https://archive.org/download/Sintel/sintel-2048-stereo.mp4';
 const DEMO_720P = 'https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.720p.vp9.webm';
 const DEMO_480P = 'https://media.w3.org/2010/05/sintel/trailer.mp4';
@@ -281,6 +284,7 @@ function destroyHls(){
 }
 
 function stopPlayer(){
+  tvSoftFullscreen=false;
   destroyHls();
   const video=$('#video-player'),frame=$('#stream-player');
   if(video){
@@ -1839,13 +1843,13 @@ function playMovie(movie,{preserveEpisode=false,resetTime=false,season,episode,r
   setTimeout(hidePlayerLoading,2200);
   if(embedded){
     applyAdBlockerSandbox();
-    frame.setAttribute('tabindex','0');
+    frame.setAttribute('tabindex',isTvMode()?'-1':'0');
     frame.referrerPolicy=currentStreamServer==='vidlink'?'origin':'no-referrer';
     frame.onload=()=>{
       hidePlayerLoading();
       if(isPlayerActive()&&!frame.hidden){
         unmuteIframePlayer(frame);
-        try{frame.focus({preventScroll:true})}catch{}
+        if(!isTvMode()){try{frame.focus({preventScroll:true})}catch{}}
       }
     };
     const type=isTV?'tv':'movie';
@@ -2408,9 +2412,32 @@ function embedAdjustVolume(delta){
   notify(embedVolume===0?'🔇 Muted':`🔊 Volume ${Math.round(embedVolume*100)}%`);
 }
 
+// TV: leave fullscreen opened from the Fullscreen button without stopping the video
+function leaveTvSoftFullscreen({fromHistory=false}={}){
+  tvSoftFullscreen=false;
+  const stage=$('#player-stage');
+  stage?.classList.remove('is-fullscreen');
+  document.body.classList.remove('player-fullscreen-mode');
+  $('#fs-back-btn')?.classList.remove('tv-focus');
+  hideNativeHud();
+  if(!fromHistory&&window.location.hash.startsWith('#watch/')&&activeMovie){
+    history.replaceState({view:'detail',id:activeMovie.id},'',`#title/${encodeURIComponent(activeMovie.id)}`);
+  }
+  setTimeout(()=>{
+    const target=$('#player-fullscreen');
+    if(target){
+      try{target.focus({preventScroll:true})}catch{}
+      document.querySelectorAll('.tv-focus').forEach(x=>x.classList.remove('tv-focus'));
+      target.classList.add('tv-focus');
+      try{target.scrollIntoView({block:'center'})}catch{}
+    }
+  },60);
+}
+
 function exitFullscreenPlayer({fromHistory=false}={}){
   const frame=$('#stream-player');
   if(document.activeElement===frame){try{frame.blur()}catch{}}
+  if(tvSoftFullscreen){leaveTvSoftFullscreen({fromHistory});return}
   stopPlayer();
   if(!fromHistory&&window.location.hash.startsWith('#watch/')&&activeMovie){
     history.replaceState({view:'detail',id:activeMovie.id},'',`#title/${encodeURIComponent(activeMovie.id)}`);
@@ -2524,7 +2551,7 @@ $('#player-pause-overlay')?.addEventListener('click',()=>{
     video.play().catch(()=>{});
   }else if(frame){
     sendIframePlaybackCmd(frame,'play');
-    try{frame.focus({preventScroll:true})}catch{}
+    if(!isTvMode()){try{frame.focus({preventScroll:true})}catch{}}
   }
 });
 
@@ -3096,7 +3123,14 @@ function toggleFullscreen(){
     }
   }catch{}
 }
-$('#player-fullscreen')?.addEventListener('click',toggleFullscreen);
+$('#player-fullscreen')?.addEventListener('click',()=>{
+  if(isTvMode()){
+    if(isFullscreenPlayerActive())exitFullscreenPlayer();
+    else if(activeMovie){enterFullscreenPlayer(activeMovie);tvSoftFullscreen=true}
+    return;
+  }
+  toggleFullscreen();
+});
 (function initPlayerScrollPassThrough(){
   let scrollUnlockTimer=null;
   const unlockPlayerScroll=()=>{
@@ -3520,16 +3554,49 @@ $('#player-fullscreen')?.addEventListener('click',toggleFullscreen);
     const dir=dirMap[e.key];
     if(!dir)return;
     if(tag==='INPUT'&&(dir==='left'||dir==='right'))return;
-    if(tag==='SELECT'&&(dir==='up'||dir==='down'))return;
+    if(tag==='SELECT'&&(dir==='up'||dir==='down')&&!isTvMode())return;
 
-    const current=activeEl&&activeEl!==document.body?activeEl:lastTvFocused;
+    const frameEl=$('#stream-player');
+    const fromFrame=activeEl===frameEl;
+    const current=activeEl&&activeEl!==document.body&&!fromFrame?activeEl:(lastTvFocused||(fromFrame?$('#player-fullscreen'):null));
     const next=findNextSpatialTarget(current,dir);
-    if(!next)return;
+    if(!next){
+      // Nothing further in that direction: still scroll the page so long pages stay reachable with the remote
+      if(dir==='up'||dir==='down'){
+        e.preventDefault();
+        scrollPageByY((dir==='down'?1:-1)*Math.round(window.innerHeight*0.45));
+      }
+      return;
+    }
     e.preventDefault();
     next.focus({preventScroll:true});
     setTvFocusRing(next);
     smoothFocusScroll(next,dir);
   },true);
+
+  // 1b. TV: if focus slips into the cross-origin player iframe, the page stops receiving remote keys.
+  //     Pull focus back to the player buttons so arrows / OK / Back keep working.
+  function reclaimFocusFromIframe(){
+    if(!isTvMode())return;
+    const frame=$('#stream-player');
+    if(!frame||document.activeElement!==frame)return;
+    try{frame.blur()}catch{}
+    let target=null;
+    if(isFullscreenPlayerActive()){
+      target=$('#fs-back-btn');
+    }else{
+      target=[lastTvFocused,$('#player-fullscreen'),$('#player-close')].find(el=>el&&el!==frame&&isElementVisible(el));
+    }
+    if(target){
+      try{target.focus({preventScroll:true})}catch{}
+      setTvFocusRing(target);
+    }else{
+      try{window.focus()}catch{}
+    }
+  }
+  window.addEventListener('blur',()=>setTimeout(reclaimFocusFromIframe,0));
+  document.addEventListener('focusin',()=>setTimeout(reclaimFocusFromIframe,0));
+  setInterval(reclaimFocusFromIframe,1000);
 
   // 2. Zero-layout-thrash pointer focus snap (fast on VIDAA & Smart TV GPUs)
   document.addEventListener('pointerover',e=>{
@@ -3549,7 +3616,7 @@ $('#top-adblock-btn')?.addEventListener('click',()=>setAdBlocker(!adBlockerActiv
 $('#adblock-setting-toggle')?.addEventListener('change',e=>setAdBlocker(e.target.checked));
 $('#server-select')?.addEventListener('change',e=>{currentStreamServer=STREAM_SERVERS[e.target.value]?e.target.value:'vidfast';localStorage.setItem('moviebox-stream-server-v5',currentStreamServer);if(activeMovie&&activeMovie.source==='TMDB'&&isPlayerActive()){notify(`Switched to ${e.target.selectedOptions[0]?.textContent||STREAM_SERVERS[currentStreamServer]}`);playMovie(activeMovie)}});
 $('#player-reload')?.addEventListener('click',()=>{if(activeMovie&&isPlayerActive()){notify('↻ Reloading stream with Ad Shield active…');playMovie(activeMovie)}});
-document.addEventListener('keydown',e=>{if(e.key==='/'&&!e.metaKey&&!e.ctrlKey&&document.activeElement?.tagName!=='INPUT'){e.preventDefault();openSearch()}if((e.key==='f'||e.key==='F')&&!e.metaKey&&!e.ctrlKey&&isPlayerActive()&&document.activeElement?.tagName!=='INPUT'){e.preventDefault();toggleFullscreen()}});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!e.metaKey&&!e.ctrlKey&&document.activeElement?.tagName!=='INPUT'){e.preventDefault();openSearch()}if((e.key==='f'||e.key==='F')&&!e.metaKey&&!e.ctrlKey&&isPlayerActive()&&document.activeElement?.tagName!=='INPUT'){e.preventDefault();$('#player-fullscreen')?.click()}});
 let splashShownAt=Date.now();
 let splashMinDuration=1800;
 let splashHideTimer=null;

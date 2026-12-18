@@ -4562,3 +4562,13 @@ footer button.tv-focus {
     transform: rotate(360deg);
   }
 }
+
+/* TV remote: visible focus on every player control (selects, close, back) */
+body.vidaa-tv .player-field select.tv-focus,
+body.vidaa-tv .player-floating-close.tv-focus,
+body.vidaa-tv .native-hud-btn.tv-focus,
+body.vidaa-tv .native-hud-pill.tv-focus,
+body.vidaa-tv .native-hud-circle.tv-focus {
+  outline: 2.5px solid #ffffff !important;
+  outline-offset: 2px;
+}
