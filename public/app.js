@@ -335,7 +335,8 @@ function getStreamUrl(server,type,tmdbId,startAt=0,season=1,episode=1){
       ? `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true&color=e50914&lang=en&sub=en`
       : `https://cinesrc.st/embed/movie/${id}?autoplay=true&color=e50914&lang=en&sub=en`;
     // Always pass a start point so the player auto-resumes from MovieBox's saved spot (0 = beginning)
-    return `${base}&t=${resumeSec}&startAt=${resumeSec}`;
+    // continueprompt=false: CineSrc seeks straight to t instead of showing its Continue / Restart pop-up
+    return `${base}&t=${resumeSec}&startAt=${resumeSec}&continueprompt=false`;
   }
   if(chosen === 'vidlink'){
     const common = 'primaryColor=e50914&secondaryColor=181818&iconColor=ffffff&autoplay=true&title=true&poster=true';
