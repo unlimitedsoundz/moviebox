@@ -9,22 +9,6 @@ const IS_VIDAA_TV = (()=>{
 })();
 // TV remote: a focused cross-origin iframe swallows every remote key, so on TVs focus must stay in the page.
 let tvSoftFullscreen=false;
-// TV: briefly hand the remote to the embedded player so its own pop-ups (e.g. Resume / Start over) can be answered
-let tvIframeHandoffUntil=0,tvIframeHandoffTimer=null,tvAutoHandoffPending=false;
-function handOffRemoteToPlayer(ms=10000,{silent=false}={}){
-  if(!isTvMode())return;
-  const frame=document.getElementById('stream-player');
-  if(!frame||frame.hidden||!isPlayerActive())return;
-  tvIframeHandoffUntil=Date.now()+ms;
-  document.querySelectorAll('.tv-focus').forEach(x=>x.classList.remove('tv-focus'));
-  try{frame.focus({preventScroll:true})}catch{}
-  if(!silent)notify(`Remote is controlling the video for ${Math.round(ms/1000)}s. Use arrows + OK to pick in the player.`);
-  clearTimeout(tvIframeHandoffTimer);
-  tvIframeHandoffTimer=setTimeout(()=>{
-    tvIframeHandoffUntil=0;
-    if(typeof window.__tvReclaimFocus==='function')window.__tvReclaimFocus();
-  },ms);
-}
 function isTvMode(){return IS_VIDAA_TV||Boolean(document.body?.classList?.contains('vidaa-tv'))}
 const DEMO_1080P = 'https://archive.org/download/Sintel/sintel-2048-stereo.mp4';
 const DEMO_720P = 'https://upload.wikimedia.org/wikipedia/commons/transcoded/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.720p.vp9.webm';
@@ -301,7 +285,6 @@ function destroyHls(){
 
 function stopPlayer(){
   tvSoftFullscreen=false;
-  tvIframeHandoffUntil=0;tvAutoHandoffPending=false;clearTimeout(tvIframeHandoffTimer);
   destroyHls();
   const video=$('#video-player'),frame=$('#stream-player');
   if(video){
@@ -351,14 +334,16 @@ function getStreamUrl(server,type,tmdbId,startAt=0,season=1,episode=1){
     const base = isTV
       ? `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true&color=e50914&lang=en&sub=en`
       : `https://cinesrc.st/embed/movie/${id}?autoplay=true&color=e50914&lang=en&sub=en`;
-    return resumeSec > 0 ? `${base}&t=${resumeSec}&startAt=${resumeSec}` : base;
+    // Always pass a start point so the player auto-resumes from MovieBox's saved spot (0 = beginning)
+    return `${base}&t=${resumeSec}&startAt=${resumeSec}`;
   }
   if(chosen === 'vidlink'){
     const common = 'primaryColor=e50914&secondaryColor=181818&iconColor=ffffff&autoplay=true&title=true&poster=true';
     const base = isTV
       ? `https://vidlink.pro/tv/${id}/${s}/${e}?${common}&nextbutton=true`
       : `https://vidlink.pro/movie/${id}?${common}`;
-    return resumeSec > 0 ? `${base}&start=${resumeSec}&startAt=${resumeSec}&t=${resumeSec}` : base;
+    // Always pass a start point so the player auto-resumes from MovieBox's saved spot (0 = beginning)
+    return `${base}&start=${resumeSec}&startAt=${resumeSec}&t=${resumeSec}`;
   }
   const remote = (typeof isTvMode==='function'&&isTvMode()) ? '&remote=true' : '';
   const base = isTV
@@ -1863,7 +1848,6 @@ function playMovie(movie,{preserveEpisode=false,resetTime=false,season,episode,r
   if(embedded){
     applyAdBlockerSandbox();
     frame.setAttribute('tabindex',isTvMode()?'-1':'0');
-    if($('#player-remote-handoff'))$('#player-remote-handoff').hidden=!isTvMode();
     frame.referrerPolicy=currentStreamServer==='vidlink'?'origin':'no-referrer';
     frame.onload=()=>{
       hidePlayerLoading();
@@ -3143,7 +3127,6 @@ function toggleFullscreen(){
     }
   }catch{}
 }
-$('#player-remote-handoff')?.addEventListener('click',()=>handOffRemoteToPlayer(10000));
 $('#player-fullscreen')?.addEventListener('click',()=>{
   if(isTvMode()){
     if(isFullscreenPlayerActive())exitFullscreenPlayer();
@@ -3598,7 +3581,7 @@ $('#player-fullscreen')?.addEventListener('click',()=>{
   // 1b. TV: if focus slips into the cross-origin player iframe, the page stops receiving remote keys.
   //     Pull focus back to the player buttons so arrows / OK / Back keep working.
   function reclaimFocusFromIframe(){
-    if(!isTvMode()||tvIframeHandoffUntil>Date.now())return;
+    if(!isTvMode())return;
     const frame=$('#stream-player');
     if(!frame||document.activeElement!==frame)return;
     try{frame.blur()}catch{}
@@ -3615,7 +3598,6 @@ $('#player-fullscreen')?.addEventListener('click',()=>{
       try{window.focus()}catch{}
     }
   }
-  window.__tvReclaimFocus=reclaimFocusFromIframe;
   window.addEventListener('blur',()=>setTimeout(reclaimFocusFromIframe,0));
   document.addEventListener('focusin',()=>setTimeout(reclaimFocusFromIframe,0));
   setInterval(reclaimFocusFromIframe,1000);
